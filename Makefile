@@ -6,7 +6,7 @@
 .DEFAULT_GOAL := help
 
 PYTHON        := python3
-PIP           := $(PYTHON) -m pip
+UV            ?= uv
 PACKAGE       := floating_agent
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -22,7 +22,7 @@ help: ## Show available targets
 
 .PHONY: install
 install: ## Install python deps + pre-commit hooks
-	$(PIP) install -e ".[dev]"
+	$(UV) sync --locked --extra dev
 	pre-commit install
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -64,16 +64,16 @@ test-cov: ## Run tests with coverage report (Docker: Qt libs are not on bare CI 
 
 .PHONY: lint
 lint: ## Lint with Ruff
-	ruff check $(PACKAGE) tests
+	$(UV) run --locked ruff check $(PACKAGE) tests
 
 .PHONY: format
 format: ## Format with Ruff
-	ruff format $(PACKAGE) tests
-	ruff check --fix $(PACKAGE) tests
+	$(UV) run --locked ruff format $(PACKAGE) tests
+	$(UV) run --locked ruff check --fix $(PACKAGE) tests
 
 .PHONY: typecheck
 typecheck: ## Type-check with mypy
-	mypy $(PACKAGE)
+	$(UV) run --locked mypy $(PACKAGE)
 
 # ──────────────────────────────────────────────────────────────────────────────
 # Build & Package (PyInstaller — PR8)
@@ -81,7 +81,7 @@ typecheck: ## Type-check with mypy
 
 .PHONY: build
 build: ## Package a standalone binary for the current OS (PyInstaller)
-	pyinstaller --noconfirm packaging/floating-agent.spec
+	$(UV) run --locked pyinstaller --noconfirm packaging/floating-agent.spec
 
 # ──────────────────────────────────────────────────────────────────────────────
 # Quality
@@ -92,7 +92,11 @@ pre-commit: ## Run all pre-commit hooks
 	pre-commit run --all-files
 
 .PHONY: ci
-ci: lint typecheck test ## Run all CI checks locally
+lock-check: ## Check uv.lock is up to date with pyproject.toml
+	$(UV) lock --check
+
+.PHONY: lock-check
+ci: lock-check lint typecheck test ## Run all CI checks locally
 
 quality-gate-baseline: ## Record baseline metrics for regression detection
 	@python3 scripts/quality_gate.py baseline
