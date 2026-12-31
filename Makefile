@@ -6,7 +6,7 @@
 .DEFAULT_GOAL := help
 
 PYTHON        := python3
-PIP           := $(PYTHON) -m pip
+UV            ?= uv
 PACKAGE       := floating_agent
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -22,7 +22,7 @@ help: ## Show available targets
 
 .PHONY: install
 install: ## Install python deps + pre-commit hooks
-	$(PIP) install -e ".[dev]"
+	$(UV) sync --locked --extra dev
 	pre-commit install
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -49,8 +49,14 @@ test: ## Run tests in Docker
 docker-test: test ## Alias for CI-compatible docker-based test
 
 .PHONY: test-cov
-test-cov: ## Run tests with coverage report
-	pytest --cov=$(PACKAGE) --cov-report=term-missing --cov-report=xml
+test-cov: ## Run tests with coverage report (Docker: Qt libs are not on bare CI runners)
+	docker build -f Dockerfile.test -t floating-agent-test .
+	@docker rm -f floating-agent-cov >/dev/null 2>&1 || true
+	@rc=0; docker run --name floating-agent-cov floating-agent-test \
+		pytest --cov=$(PACKAGE) --cov-report=term-missing --cov-report=xml || rc=$$?; \
+	docker cp floating-agent-cov:/app/coverage.xml ./coverage.xml >/dev/null 2>&1 || true; \
+	docker rm -f floating-agent-cov >/dev/null 2>&1 || true; \
+	exit $$rc
 
 # ──────────────────────────────────────────────────────────────────────────────
 # Lint, Format, Typecheck
@@ -58,16 +64,16 @@ test-cov: ## Run tests with coverage report
 
 .PHONY: lint
 lint: ## Lint with Ruff
-	ruff check $(PACKAGE) tests
+	$(UV) run --locked ruff check $(PACKAGE) tests
 
 .PHONY: format
 format: ## Format with Ruff
-	ruff format $(PACKAGE) tests
-	ruff check --fix $(PACKAGE) tests
+	$(UV) run --locked ruff format $(PACKAGE) tests
+	$(UV) run --locked ruff check --fix $(PACKAGE) tests
 
 .PHONY: typecheck
 typecheck: ## Type-check with mypy
-	mypy $(PACKAGE)
+	$(UV) run --locked mypy $(PACKAGE)
 
 # ──────────────────────────────────────────────────────────────────────────────
 # Build & Package (PyInstaller — PR8)
@@ -75,7 +81,7 @@ typecheck: ## Type-check with mypy
 
 .PHONY: build
 build: ## Package a standalone binary for the current OS (PyInstaller)
-	pyinstaller --noconfirm packaging/floating-agent.spec
+	$(UV) run --locked pyinstaller --noconfirm packaging/floating-agent.spec
 
 # ──────────────────────────────────────────────────────────────────────────────
 # Quality
@@ -86,13 +92,17 @@ pre-commit: ## Run all pre-commit hooks
 	pre-commit run --all-files
 
 .PHONY: ci
-ci: lint typecheck test ## Run all CI checks locally
+lock-check: ## Check uv.lock is up to date with pyproject.toml
+	$(UV) lock --check
+
+.PHONY: lock-check
+ci: lock-check lint typecheck test ## Run all CI checks locally
 
 quality-gate-baseline: ## Record baseline metrics for regression detection
-	@quality-gate-baseline
+	@python3 scripts/quality_gate.py baseline
 
 quality-gate-verify: ## Verify no regression since baseline
-	@quality-gate-verify
+	@python3 scripts/quality_gate.py verify
 
 # ──────────────────────────────────────────────────────────────────────────────
 # Clean
