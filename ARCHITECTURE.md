@@ -74,3 +74,34 @@ make ci          # lint + typecheck + test
 
 Coverage gate: `--cov-fail-under=85` (see `[tool.pytest.ini_options]` in `pyproject.toml`).
 A container test image is defined in `Dockerfile.test`.
+
+## Runtime wiring (FACT — from `overlay/app.py::run()`)
+
+1. `QApplication` created; `setQuitOnLastWindowClosed(False)` (lives in tray).
+2. `ReminderStore` + `build_default_agent(reminder_store=...)` constructed.
+3. `OverlayWindow(agent=...)` shown; tray built; `TrayNotifier` wraps the tray.
+4. `ReminderScheduler` ticked by a `QTimer` (`_TICK_MS`) via `scheduler.tick(datetime.now())`.
+5. Phase-2 emergent proactivity: `ProactivePulse(_build_decider(), notifier)` ticked by a
+   second `QTimer` (`_PULSE_MS`) over `build_snapshot(system_plugin, store)`.
+6. `_build_decider()` returns `NullDecider` unless `AI_AGGREGATOR_URL` is set, then `LLMDecider`.
+
+## Agent loop (FACT — `agent/loop.py`)
+
+- Bounded by `MAX_STEPS`; returns a "reached the maximum number of tool-calling steps" message
+  if exceeded.
+- A tool with `requires_confirmation=True` is **denied by default**; it runs only when a
+  confirmation callback (`_confirm`) approves it. Unknown tool names return an error string.
+- `LLMClient` is a Protocol (`complete(messages, tools) -> LLMResponse`). Implementations:
+  `AggregatorClient` (HTTP) and `StubClient` (offline echo until `AI_AGGREGATOR_URL` is set).
+
+## External integrations (FACT)
+
+| Integration | Transport | Secret (via `SecretStore`) |
+| --- | --- | --- |
+| ai-aggregator | HTTP `POST {AI_AGGREGATOR_URL}/v1/messages` | `AI_AGGREGATOR_URL` |
+| Notion | REST `https://api.notion.com/v1` (version `2022-06-28`) | `NOTION_API_KEY`, `NOTION_TASKS_DB_ID` |
+| Google Calendar | HTTP (client in `plugins/calendar.py`) | `CALENDAR_ACCESS_TOKEN` |
+| Gmail | HTTP (client in `plugins/messaging.py`) | `GMAIL_ACCESS_TOKEN` |
+
+Network methods in the Notion/calendar/messaging clients are integration-only
+(`# pragma: no cover`).
